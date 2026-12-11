@@ -540,3 +540,106 @@ function get_aero_alpha_re_derivatives_from_kulfan_parameters(
         ),
     )
 end
+
+#---------------------------------#
+#   Coefficients for ForwardDiff  #
+#---------------------------------#
+
+"""
+    get_aero_coefficients_from_kulfan_parameters(
+        kulfan_parameters,
+        alpha,
+        Re;
+        n_crit=9.0,
+        xtr_upper=1.0,
+        xtr_lower=1.0,
+        model_size="xlarge",
+        cache=nothing,
+    )
+
+Determine the confidence, lift, drag, and moment coefficients of an airfoil given Kulfan parameters, for one angle of attack and Reynolds number.
+
+The inputs may be of any number type. When they are ForwardDiff Duals, the derivatives of the outputs come from the analytic Jacobian (`get_aero_jacobian_from_kulfan_parameters`) instead of from differentiating through the network. `get_aero_from_kulfan_parameters` is always differentiated through the network.
+
+# Arguments
+- `kulfan_parameters::KulfanParameters` : KulfanParameters object containing upper and lower weights, leading edge weight, and trailing edge thickness inputs to the neural net.
+- `alpha::Float` : angle of attack in degrees
+- `Re::Float` : Reynolds number
+
+# Keyword Arguments
+- `n_crit::Float=9.0` : n for e^n model
+- `xtr_upper::Float=1.0` : upper side laminar to turbulent forced transition location
+- `xtr_lower::Float=1.0` : lower side laminar to turbulent forced transition location
+- `model_size::String="xlarge"` : NeuralFoil model size, see `NetParameters`
+- `cache::DerivativeCache=nothing` : network parameters and work arrays, if not provided, is generated based on the `model_size`.
+
+# Returns
+- `outputs::NamedTuple` : with fields `analysis_confidence`, `cl`, `cd`, and `cm`
+"""
+function get_aero_coefficients_from_kulfan_parameters(
+    kulfan_parameters,
+    alpha,
+    Re;
+    n_crit=9.0,
+    xtr_upper=1.0,
+    xtr_lower=1.0,
+    model_size="xlarge",
+    cache=nothing,
+)
+    if isnothing(cache)
+        cache = DerivativeCache(; model_size=model_size)
+    end
+
+    T = promote_type(
+        eltype(kulfan_parameters.upper_weights),
+        eltype(kulfan_parameters.lower_weights),
+        eltype(kulfan_parameters.leading_edge_weight),
+        eltype(kulfan_parameters.TE_thickness),
+        typeof(alpha),
+        typeof(Re),
+        typeof(n_crit),
+        typeof(xtr_upper),
+        typeof(xtr_lower),
+    )
+
+    return aero_coefficients(
+        float(T),
+        cache,
+        kulfan_parameters,
+        alpha,
+        Re,
+        float(n_crit),
+        float(xtr_upper),
+        float(xtr_lower),
+    )
+end
+
+"""
+    aero_coefficients(T, cache, kulfan_parameters, alpha, Re, n_crit, xtr_upper, xtr_lower)
+
+Confidence, cl, cd, and cm of one case, computed in number type `T`. The ForwardDiff extension adds a method for Duals that uses the analytic Jacobian.
+
+# Returns
+- `outputs::NamedTuple` : with fields `analysis_confidence`, `cl`, `cd`, and `cm`
+"""
+function aero_coefficients(
+    ::Type{T}, cache, kulfan_parameters, alpha, Re, n_crit, xtr_upper, xtr_lower
+) where {T}
+    x = Matrix{T}(undef, 25, 2)
+    network_inputs!(x, kulfan_parameters, alpha, Re, n_crit, xtr_upper, xtr_lower, 1, 1)
+
+    a = x
+    for (W, b) in zip(cache.weights, cache.biases)
+        a = swish(W * a .+ b)
+    end
+    y = cache.output_weights * a .+ cache.output_biases
+
+    distance = squared_mahalanobis_distance(
+        x, cache.mean_inputs_scaled, cache.inv_cov_inputs_scaled
+    )
+    (; analysis_confidence, cl, cd, cm) = fuse_coefficients(
+        y, 1, 1, distance[1], distance[2]
+    )
+
+    return (; analysis_confidence=analysis_confidence, cl=cl, cd=cd, cm=cm)
+end
