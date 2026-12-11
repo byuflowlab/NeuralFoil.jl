@@ -65,12 +65,13 @@ function NetParameters(; model_size="xlarge")
 
     unique_keys = unique(sort([parse(Int, split(key, ".")[2]) for key in keys(nn_params)]))
 
+    # Most saved values are Float32: convert them once here, not in every product with x
     return NetParameters(
-        scaled_input_distribution["mean_inputs_scaled"],
-        scaled_input_distribution["cov_inputs_scaled"],
-        scaled_input_distribution["inv_cov_inputs_scaled"],
-        [nn_params["net.$(id).weight"] for id in unique_keys],
-        [nn_params["net.$(id).bias"] for id in unique_keys],
+        Float64.(scaled_input_distribution["mean_inputs_scaled"]),
+        Float64.(scaled_input_distribution["cov_inputs_scaled"]),
+        Float64.(scaled_input_distribution["inv_cov_inputs_scaled"]),
+        [Float64.(nn_params["net.$(id).weight"]) for id in unique_keys],
+        [Float64.(nn_params["net.$(id).bias"]) for id in unique_keys],
     )
 end
 
