@@ -4,12 +4,14 @@ authors = ["Judd Mehr"]
 version = "0.1.1"
 
 [deps]
+LinearAlgebra = "37e2e46d-f89d-539d-b4ee-838fcccc9c8e"
 LsqFit = "2fda8390-95c7-5789-9bda-21331edee243"
 NPZ = "15e1cf62-19b3-5cfa-8e77-841668bca605"
 
 [compat]
 NPZ = "0.4"
 LsqFit = "0.15"
+LinearAlgebra = "1"
 julia = "1.10"
 
 [extras]
