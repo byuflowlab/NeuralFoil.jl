@@ -89,3 +89,27 @@ end
     @test size(outputs_nfjl.upper_bl_ue_over_vinf, 1) == length(alpha)
     @test size(outputs_nfjl.upper_bl_ue_over_vinf, 3) == length(reynolds)
 end
+
+@testset "Abstract Element Types" begin
+    coordinates = NeuralFoil.get_coordinates_from_file("data/naca_2412_blunt.dat")
+    kulfan_parameters = NeuralFoil.get_kulfan_parameters(coordinates)
+    kulfan_parameters_any = KulfanParameters(
+        Vector{Any}(kulfan_parameters.upper_weights),
+        Vector{Any}(kulfan_parameters.lower_weights),
+        Vector{Any}(kulfan_parameters.leading_edge_weight),
+        Vector{Any}(kulfan_parameters.TE_thickness),
+    )
+    net_cache = NetParameters(; model_size="xlarge")
+
+    outputs = get_aero_from_kulfan_parameters(
+        kulfan_parameters, [0.0, 5.0], [1e6]; net_cache=net_cache
+    )
+    outputs_any = get_aero_from_kulfan_parameters(
+        kulfan_parameters_any, Any[0.0, 5.0], Any[1e6]; net_cache=net_cache
+    )
+
+    @test isapprox(outputs_any.cl, outputs.cl, atol=1e-12)
+    @test isapprox(outputs_any.cd, outputs.cd, atol=1e-12)
+    @test isapprox(outputs_any.cm, outputs.cm, atol=1e-12)
+    @test isapprox(outputs_any.analysis_confidence, outputs.analysis_confidence, atol=1e-12)
+end

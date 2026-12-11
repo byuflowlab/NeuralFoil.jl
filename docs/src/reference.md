@@ -26,6 +26,7 @@ NeuralFoil.NeuralOutputs
 ```@docs
 NeuralFoil.net
 NeuralFoil.swish
+NeuralFoil.network_inputs!
 ```
 
 ## CST Functions
