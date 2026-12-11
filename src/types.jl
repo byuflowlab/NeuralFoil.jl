@@ -10,11 +10,20 @@
 
 Note: for optimization purposes in Julia, it is convenient to have all fields as arrays.
 """
-@kwdef struct KulfanParameters{TUW,TLW,TLE,TTE}
-    upper_weights::AbstractVector{TUW}
-    lower_weights::AbstractVector{TLW}
-    leading_edge_weight::AbstractVector{TLE}
-    TE_thickness::AbstractVector{TTE}
+@kwdef struct KulfanParameters{
+    TUW,
+    TLW,
+    TLE,
+    TTE,
+    VUW<:AbstractVector{TUW},
+    VLW<:AbstractVector{TLW},
+    VLE<:AbstractVector{TLE},
+    VTE<:AbstractVector{TTE},
+}
+    upper_weights::VUW
+    lower_weights::VLW
+    leading_edge_weight::VLE
+    TE_thickness::VTE
 end
 
 function KulfanParameters(uw, lw, lew, tet)
@@ -65,12 +74,13 @@ function NetParameters(; model_size="xlarge")
 
     unique_keys = unique(sort([parse(Int, split(key, ".")[2]) for key in keys(nn_params)]))
 
+    # Most saved values are Float32: convert them once here, not in every product with x
     return NetParameters(
-        scaled_input_distribution["mean_inputs_scaled"],
-        scaled_input_distribution["cov_inputs_scaled"],
-        scaled_input_distribution["inv_cov_inputs_scaled"],
-        [nn_params["net.$(id).weight"] for id in unique_keys],
-        [nn_params["net.$(id).bias"] for id in unique_keys],
+        Float64.(scaled_input_distribution["mean_inputs_scaled"]),
+        Float64.(scaled_input_distribution["cov_inputs_scaled"]),
+        Float64.(scaled_input_distribution["inv_cov_inputs_scaled"]),
+        [Float64.(nn_params["net.$(id).weight"]) for id in unique_keys],
+        [Float64.(nn_params["net.$(id).bias"]) for id in unique_keys],
     )
 end
 

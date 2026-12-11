@@ -1,4 +1,60 @@
 """
+    network_inputs!(
+        x, kulfan_parameters, alpha, Re, n_crit, xtr_upper, xtr_lower, i, n_cases
+    )
+
+Write the neural net inputs for one case into column `i` of `x`, and the inputs for the same case with the airfoil flipped upside down into column `i + n_cases`.
+
+# Arguments
+- `x::Matrix` : network inputs, 25 x (2 n_cases)
+- `kulfan_parameters::KulfanParameters` : airfoil shape
+- `alpha::Float` : angle of attack in degrees
+- `Re::Float` : Reynolds number
+- `n_crit::Float` : n for e^n model
+- `xtr_upper::Float` : upper side laminar to turbulent forced transition location
+- `xtr_lower::Float` : lower side laminar to turbulent forced transition location
+- `i::Int` : case index
+- `n_cases::Int` : number of cases
+
+# Returns
+- `x::Matrix` : network inputs
+"""
+function network_inputs!(
+    x, kulfan_parameters, alpha, Re, n_crit, xtr_upper, xtr_lower, i, n_cases
+)
+    (; upper_weights, lower_weights, leading_edge_weight, TE_thickness) = kulfan_parameters
+    j = i + n_cases
+
+    # Flipping the airfoil swaps and negates the upper and lower weights
+    for k in 1:8
+        x[k, i] = upper_weights[k]
+        x[k + 8, i] = lower_weights[k]
+        x[k, j] = -lower_weights[k]
+        x[k + 8, j] = -upper_weights[k]
+    end
+    x[17, i] = leading_edge_weight[]
+    x[17, j] = -leading_edge_weight[]
+    x[18, i] = TE_thickness[] * 50.0
+    x[18, j] = TE_thickness[] * 50.0
+
+    # and negates the angle of attack term and swaps the transition locations
+    x[19, i] = sind(2.0 * alpha)
+    x[19, j] = -sind(2.0 * alpha)
+    for c in (i, j)
+        x[20, c] = cosd(alpha)
+        x[21, c] = 1.0 - cosd(alpha)^2
+        x[22, c] = (log(Re) - 12.5) / 3.5
+        x[23, c] = (n_crit - 9.0) / 4.5
+    end
+    x[24, i] = xtr_upper
+    x[25, i] = xtr_lower
+    x[24, j] = xtr_lower
+    x[25, j] = xtr_upper
+
+    return x
+end
+
+"""
     get_aero_from_coordinates(
         kulfan_parameters,
         alpha,
@@ -49,66 +105,57 @@ function get_aero_from_kulfan_parameters(
         net_cache = NetParameters(; model_size=model_size)
     end
 
-    # Assemble inputs to run everything all at once
-    re_vec = stack(reshape([[reynolds] for _ in alpha, reynolds in Re], :))
-    x = stack(
-        reshape(
-            [
-                [
-                    kulfan_parameters.upper_weights
-                    kulfan_parameters.lower_weights
-                    kulfan_parameters.leading_edge_weight[]
-                    kulfan_parameters.TE_thickness[] * 50.0
-                    sind(2.0 * aoa)
-                    cosd(aoa)
-                    1.0 - cosd(aoa)^2
-                    (log(reynolds) - 12.5) / 3.5
-                    (n_crit .- 9.0) / 4.5
-                    xtr_upper
-                    xtr_lower
-                ] for aoa in alpha, reynolds in Re
-            ],
-            :,
-        ),
+    # Assemble inputs to run everything all at once: each case, then each flipped case
+    n_alpha = length(alpha)
+    n_cases = n_alpha * length(Re)
+    T = promote_type(
+        eltype(kulfan_parameters.upper_weights),
+        eltype(kulfan_parameters.lower_weights),
+        eltype(kulfan_parameters.leading_edge_weight),
+        eltype(kulfan_parameters.TE_thickness),
+        eltype(alpha),
+        eltype(Re),
+        typeof(n_crit),
+        typeof(xtr_upper),
+        typeof(xtr_lower),
     )
-
-    x_flipped = stack(
-        reshape(
-            [
-                [
-                    -kulfan_parameters.lower_weights
-                    -kulfan_parameters.upper_weights
-                    -kulfan_parameters.leading_edge_weight[]
-                    kulfan_parameters.TE_thickness[] * 50.0
-                    -sind(2.0 * aoa)
-                    cosd(aoa)
-                    1.0 - cosd(aoa)^2
-                    (log(reynolds) - 12.5) / 3.5
-                    (n_crit .- 9.0) / 4.5
-                    xtr_lower
-                    xtr_upper
-                ] for aoa in alpha, reynolds in Re
-            ],
-            :,
-        ),
-    )
+    if isconcretetype(T)
+        x = Matrix{float(T)}(undef, 25, 2 * n_cases)
+    else
+        # an abstract element type, such as Any, has no float type: store the values as given
+        x = Matrix{Any}(undef, 25, 2 * n_cases)
+    end
+    for (j, reynolds) in enumerate(Re), (i, aoa) in enumerate(alpha)
+        network_inputs!(
+            x,
+            kulfan_parameters,
+            aoa,
+            reynolds,
+            n_crit,
+            xtr_upper,
+            xtr_lower,
+            i + (j - 1) * n_alpha,
+            n_cases,
+        )
+    end
+    re_vec = reshape([reynolds for _ in alpha, reynolds in Re], 1, :)
 
     # rename for convenience
     Wb = (; weights=net_cache.weights, biases=net_cache.biases)
 
-    # - Call network (outputs num cases x num outputs) - #
-    y = net(x, Wb)
-    y_flipped = net(x_flipped, Wb)
+    # - Call network on both sets of inputs at once (outputs num outputs x 2 num cases) - #
+    y_all = net(x, Wb)
 
     # - Compute confidence values - #
-    y[1, :] .-=
-        squared_mahalanobis_distance(
-            x, net_cache.mean_inputs_scaled, net_cache.inv_cov_inputs_scaled
+    y_all[1, :] .-=
+        vec(
+            squared_mahalanobis_distance(
+                x, net_cache.mean_inputs_scaled, net_cache.inv_cov_inputs_scaled
+            ),
         ) ./ (2.0 * size(x, 1))
-    y_flipped[1, :] .-=
-        squared_mahalanobis_distance(
-            x_flipped, net_cache.mean_inputs_scaled, net_cache.inv_cov_inputs_scaled
-        ) ./ (2.0 * size(x_flipped, 1))
+
+    y = y_all[:, 1:n_cases]
+    y_flipped = y_all[:, (n_cases + 1):(2 * n_cases)]
 
     # - Unflip flipped output - #
     y_unflipped = copy(y_flipped)
