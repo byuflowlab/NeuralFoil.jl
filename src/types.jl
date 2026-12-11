@@ -10,11 +10,20 @@
 
 Note: for optimization purposes in Julia, it is convenient to have all fields as arrays.
 """
-@kwdef struct KulfanParameters{TUW,TLW,TLE,TTE}
-    upper_weights::AbstractVector{TUW}
-    lower_weights::AbstractVector{TLW}
-    leading_edge_weight::AbstractVector{TLE}
-    TE_thickness::AbstractVector{TTE}
+@kwdef struct KulfanParameters{
+    TUW,
+    TLW,
+    TLE,
+    TTE,
+    VUW<:AbstractVector{TUW},
+    VLW<:AbstractVector{TLW},
+    VLE<:AbstractVector{TLE},
+    VTE<:AbstractVector{TTE},
+}
+    upper_weights::VUW
+    lower_weights::VLW
+    leading_edge_weight::VLE
+    TE_thickness::VTE
 end
 
 function KulfanParameters(uw, lw, lew, tet)
